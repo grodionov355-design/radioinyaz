@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ТыгДык подкаст — Радио Иняз</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <style>
+        :root {
+            --tg-theme-bg-color: #ffffff;
+            --tg-theme-text-color: #000000;
+            --tg-theme-hint-color: #707579;
+            --tg-theme-link-color: #2481cc;
+            --tg-theme-button-color: #2481cc;
+            --tg-theme-button-text-color: #ffffff;
+            --radio-inyaz-blue: #154ca5; /* Фирменный синий цвет с логотипа */
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            background-color: var(--tg-theme-bg-color);
+            color: var(--tg-theme-text-color);
+            margin: 0;
+            padding: 0;
+            padding-bottom: 90px; /* Отступ под плеер внизу */
+        }
+
+        /* Шапка */
+        .header {
+            background-color: var(--radio-inyaz-blue);
+            color: white;
+            padding: 20px 15px;
+            text-align: center;
+            border-bottom-left-radius: 15px;
+            border-bottom-right-radius: 15px;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.1);
+        }
+
+        .header h1 {
+            margin: 0;
+            font-size: 22px;
+            font-weight: bold;
+        }
+
+        .header p {
+            margin: 5px 0 0 0;
+            font-size: 14px;
+            opacity: 0.8;
+        }
+
+        /* Список выпусков */
+        .podcast-list {
+            padding: 15px;
+        }
+
+        .podcast-item {
+            background: rgba(0, 0, 0, 0.03);
+            border-radius: 12px;
+            padding: 15px;
+            margin-bottom: 12px;
+            display: flex;
+            flex-direction: column;
+            cursor: pointer;
+            transition: background 0.2s ease;
+            border: 1px solid rgba(0, 0, 0, 0.05);
+        }
+
+        .podcast-item:active {
+            background: rgba(0, 0, 0, 0.08);
+        }
+
+        .podcast-title {
+            font-size: 16px;
+            font-weight: 600;
+            margin-bottom: 6px;
+            line-height: 1.3;
+        }
+
+        .podcast-meta {
+            font-size: 12px;
+            color: var(--tg-theme-hint-color);
+            display: flex;
+            justify-content: space-between;
+        }
+
+        /* Плеер-бар внизу */
+        .player-bar {
+            position: fixed;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            background: var(--tg-theme-bg-color);
+            border-top: 1px solid rgba(0,0,0,0.1);
+            padding: 12px 15px;
+            box-shadow: 0 -4px 10px rgba(0,0,0,0.05);
+            display: none; /* Показывается при воспроизведении */
+            flex-direction: column;
+            gap: 8px;
+            z-index: 1000;
+        }
+
+        .player-info {
+            font-size: 14px;
+            font-weight: 500;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            text-align: center;
+        }
+
+        audio {
+            width: 100%;
+            border-radius: 8px;
+        }
+
+        /* Лоадер */
+        .loader {
+            text-align: center;
+            padding: 40px;
+            color: var(--tg-theme-hint-color);
+        }
+
+        .spinner {
+            border: 4px solid rgba(0,0,0,0.1);
+            width: 36px;
+            height: 36px;
+            border-radius: 50%;
+            border-left-color: var(--radio-inyaz-blue);
+            animation: spin 1s linear infinite;
+            margin: 0 auto 10px auto;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body>
+
+    <div class="header">
+        <h1>ТыгДык подкаст</h1>
+        <p>Радио Иняз</p>
+    </div>
+
+    <div id="loader" class="loader">
+        <div class="spinner"></div>
+        Загрузка выпусков...
+    </div>
+
+    <div id="podcast-list" class="podcast-list"></div>
+
+    <div id="player-bar" class="player-bar">
+        <div id="player-title" class="player-info">Выпуск не выбран</div>
+        <audio id="audio-player" controls autoplay></audio>
+    </div>
+
+    <script>
+        // Инициализация Telegram WebApp
+        const tg = window.Telegram.WebApp;
+        tg.ready();
+        tg.expand(); // Расширяем приложение на весь экран
+
+        // Применяем цвета темы Telegram, если они доступны
+        document.documentElement.style.setProperty('--tg-theme-bg-color', tg.themeParams.bg_color || '#ffffff');
+        document.documentElement.style.setProperty('--tg-theme-text-color', tg.themeParams.text_color || '#000000');
+        document.documentElement.style.setProperty('--tg-theme-hint-color', tg.themeParams.hint_color || '#707579');
+
+        const RSS_URL = 'https://podster.fm/rss.xml?pid=96298';
+        // Используем бесплатный прокси allorigins для обхода CORS ограничений браузера
+        const PROXY_URL = 'https://api.allorigins.win/get?url=' + encodeURIComponent(RSS_URL);
+
+        const listContainer = document.getElementById('podcast-list');
+        const loader = document.getElementById('loader');
+        const playerBar = document.getElementById('player-bar');
+        const audioPlayer = document.getElementById('audio-player');
+        const playerTitle = document.getElementById('player-title');
+
+        // Функция загрузки и парсинга RSS
+        async function fetchPodcasts() {
+            try {
+                const response = await fetch(PROXY_URL);
+                if (!response.ok) throw new Error('Ошибка сети');
+                
+                const data = await response.json();
+                
+                // Парсим XML из строки
+                const parser = new DOMParser();
+                const xmlDoc = parser.parseFromString(data.contents, "text/xml");
+                const items = xmlDoc.querySelectorAll("item");
+
+                loader.style.display = 'none';
+
+                if(items.length === 0) {
+                    listContainer.innerHTML = '<div class="loader">Выпуски не найдены</div>';
+                    return;
+                }
+
+                items.forEach(item => {
+                    const title = item.querySelector("title").textContent;
+                    const pubDate = new Date(item.querySelector("pubDate").textContent).toLocaleDateString('ru-RU');
+                    
+                    // Ищем аудиоссылку в теге <enclosure>
+                    const enclosure = item.querySelector("enclosure");
+                    const audioUrl = enclosure ? enclosure.getAttribute("url") : null;
+
+                    // Длительность (если есть)
+                    const durationEl = item.querySelector("duration");
+                    const duration = durationEl ? durationEl.textContent : "";
+
+                    if (audioUrl) {
+                        const itemElement = document.createElement('div');
+                        itemElement.className = 'podcast-item';
+                        itemElement.innerHTML = `
+                            <div class="podcast-title">${title}</div>
+                            <div class="podcast-meta">
+                                <span>📅 ${pubDate}</span>
+                                ${duration ? `<span>⏱️ ${duration}</span>` : ''}
+                            </div>
+                        `;
+
+                        // Клик по выпуску запускает плеер
+                        itemElement.addEventListener('click', () => {
+                            playAudio(audioUrl, title);
+                        });
+
+                        listContainer.appendChild(itemElement);
+                    }
+                });
+
+            } catch (error) {
+                console.error(error);
+                loader.innerHTML = '<div style="color:red;">Не удалось загрузить подкасты. Попробуйте позже.</div>';
+            }
+        }
+
+        // Функция воспроизведения
+        function playAudio(url, title) {
+            playerBar.style.display = 'flex';
+            playerTitle.textContent = title;
+            audioPlayer.src = url;
+            audioPlayer.play();
+            
+            // Легкая вибрация при старте (фича Telegram)
+            if(tg.HapticFeedback) {
+                tg.HapticFeedback.impactOccurred('medium');
+            }
+        }
+
+        // Запуск
+        fetchPodcasts();
+    </script>
+</body>
+</html>
